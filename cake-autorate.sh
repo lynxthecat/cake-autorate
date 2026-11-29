@@ -769,36 +769,87 @@ replace_pinger_reflector()
 
 # END OF GENERIC PINGER START AND STOP FUNCTIONS
 
+# The kind and handle of the CAKE at the root of a direction's interface:
+# cake, or cake_mq on a multi-queue device. A rate change names both. Given a
+# kind other than the root's, 'tc qdisc change' grafts a new qdisc of that
+# kind with default options in place of the root, so naming 'cake' replaced
+# a cake_mq tree; with the handle named, the kernel refuses a change of any
+# qdisc but the one read here, such as one sqm-scripts set up anew since.
+# The root is then read again, at most once per root_qdisc_reread_interval_us.
+get_root_qdisc()
+{
+	local direction=${1} root_qdisc
+
+	t_last_root_qdisc_read_us[direction]=${EPOCHREALTIME/.}
+	root_qdisc=$(tc qdisc show root dev "${interface[direction]}" 2> /dev/null)
+
+	if [[ ${root_qdisc} =~ ^qdisc[[:space:]]+(cake|cake_mq)[[:space:]]+([0-9a-f]+:) ]]
+	then
+		[[ ${BASH_REMATCH[1]} == "${root_qdisc_kind[direction]}" && ${BASH_REMATCH[2]} == "${root_qdisc_handle[direction]}" ]] ||
+			log_msg "DEBUG" "Root qdisc of ${interface[direction]}: ${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+		root_qdisc_kind[direction]=${BASH_REMATCH[1]} root_qdisc_handle[direction]=${BASH_REMATCH[2]}
+		return 0
+	fi
+
+	[[ -z ${root_qdisc_kind[direction]} && ${root_qdisc_read[direction]} -eq 1 ]] ||
+		log_msg "WARNING" "The root qdisc of ${interface[direction]} is not cake or cake_mq; the ${direction_name[direction]} shaper rate is not changed until it is."
+	root_qdisc_kind[direction]="" root_qdisc_handle[direction]="" root_qdisc_read[direction]=1
+	return 1
+}
+
+# Change the rate of one direction's CAKE, reading its root again once if the
+# kernel refuses the change.
+change_shaper_rate()
+{
+	local direction=${1}
+
+	if [[ -n ${root_qdisc_kind[direction]} ]] &&
+		tc qdisc change dev "${interface[direction]}" root handle "${root_qdisc_handle[direction]}" "${root_qdisc_kind[direction]}" bandwidth "${shaper_rate_kbps[direction]}Kbit" 2> /dev/null
+	then
+		return 0
+	fi
+
+	(( ${EPOCHREALTIME/.} - t_last_root_qdisc_read_us[direction] >= root_qdisc_reread_interval_us )) || return 1
+	get_root_qdisc "${direction}" || return 1
+	tc qdisc change dev "${interface[direction]}" root handle "${root_qdisc_handle[direction]}" "${root_qdisc_kind[direction]}" bandwidth "${shaper_rate_kbps[direction]}Kbit" 2> /dev/null
+}
+
 set_shaper_rates()
 {
-	local direction changed_direction tc_batch_commands=""
-	local rates_changed=0 tc_command_count=0
+	local direction tc_batch_commands=""
+	local rates_changed=0
+	local -a tc_directions=()
 
 	for ((direction=DL; direction<=UL; direction++))
 	do
 		(( shaper_rate_kbps[direction] != last_shaper_rate_kbps[direction] )) || continue
 		rates_changed=1
 
-		((output_cake_changes)) && log_msg "SHAPER" "tc qdisc change root dev ${interface[direction]} cake bandwidth ${shaper_rate_kbps[direction]}Kbit"
+		((output_cake_changes)) && log_msg "SHAPER" "tc qdisc change dev ${interface[direction]} root handle ${root_qdisc_handle[direction]:-?} ${root_qdisc_kind[direction]:-?} bandwidth ${shaper_rate_kbps[direction]}Kbit"
 
 		if ((adjust_shaper_rate[direction]))
 		then
-			changed_direction=${direction}
-			((++tc_command_count))
-			printf -v tc_batch_commands '%sqdisc change root dev %s cake bandwidth %s\n' "${tc_batch_commands}" "${interface[direction]}" "${shaper_rate_kbps[direction]}Kbit"
+			tc_directions+=("${direction}")
+			printf -v tc_batch_commands '%sqdisc change dev %s root handle %s %s bandwidth %s\n' "${tc_batch_commands}" "${interface[direction]}" "${root_qdisc_handle[direction]}" "${root_qdisc_kind[direction]}" "${shaper_rate_kbps[direction]}Kbit"
 		else
 			((output_cake_changes)) && log_msg "DEBUG" "adjust_${direction_name[direction]}_shaper_rate set to 0 in config, so skipping the corresponding tc qdisc change call."
+			last_shaper_rate_kbps[direction]=${shaper_rate_kbps[direction]}
 		fi
 	done
 
 	((rates_changed)) || return
 
-	if ((tc_command_count == 2))
-	then
+	# A direction whose change the kernel refused keeps its last rate, so
+	# that the change is made again on the next call.
+	if ((${#tc_directions[@]} == 2)) && [[ -n ${root_qdisc_kind[DL]} && -n ${root_qdisc_kind[UL]} ]] &&
 		tc -force -batch - 2> /dev/null <<< "${tc_batch_commands}"
-	elif ((tc_command_count == 1))
 	then
-		tc qdisc change root dev "${interface[changed_direction]}" cake bandwidth "${shaper_rate_kbps[changed_direction]}Kbit" 2> /dev/null
+		last_shaper_rate_kbps[DL]=${shaper_rate_kbps[DL]} last_shaper_rate_kbps[UL]=${shaper_rate_kbps[UL]}
+	else
+		for direction in "${tc_directions[@]}"
+		do
+			change_shaper_rate "${direction}" && last_shaper_rate_kbps[direction]=${shaper_rate_kbps[direction]}
+		done
 	fi
 
 	# Compensate for delays imposed by active traffic shaper
@@ -816,10 +867,7 @@ set_shaper_rates()
 		compensated_avg_owd_delta_max_adjust_down_thr_us[DL]=dl_avg_owd_delta_max_adjust_down_thr_us + dl_compensation_us,
 		compensated_avg_owd_delta_max_adjust_down_thr_us[UL]=ul_avg_owd_delta_max_adjust_down_thr_us + ul_compensation_us,
 
-		max_wire_packet_rtt_us=(1000*dl_max_wire_packet_size_bits)/shaper_rate_kbps[DL] + (1000*ul_max_wire_packet_size_bits)/shaper_rate_kbps[UL],
-
-		last_shaper_rate_kbps[DL]=shaper_rate_kbps[DL],
-		last_shaper_rate_kbps[UL]=shaper_rate_kbps[UL]
+		max_wire_packet_rtt_us=(1000*dl_max_wire_packet_size_bits)/shaper_rate_kbps[DL] + (1000*ul_max_wire_packet_size_bits)/shaper_rate_kbps[UL]
 	))
 }
 
@@ -1299,6 +1347,10 @@ base_shaper_rate_kbps \
 min_shaper_rate_kbps \
 max_shaper_rate_kbps \
 interface \
+root_qdisc_kind \
+root_qdisc_handle \
+root_qdisc_read \
+t_last_root_qdisc_read_us \
 adjust_shaper_rate \
 avg_owd_delta_us \
 compensated_owd_delta_delay_thr_us \
@@ -1325,6 +1377,8 @@ achieved_rate_kbps[DL]=0 achieved_rate_kbps[UL]=0 \
 achieved_rate_updated[DL]=0 achieved_rate_updated[UL]=0 \
 last_shaper_rate_kbps[DL]=0 last_shaper_rate_kbps[UL]=0 \
 interface[DL]=${dl_if} interface[UL]=${ul_if} \
+root_qdisc_kind[DL]="" root_qdisc_kind[UL]="" root_qdisc_handle[DL]="" root_qdisc_handle[UL]="" \
+root_qdisc_read[DL]=0 root_qdisc_read[UL]=0 t_last_root_qdisc_read_us[DL]=0 t_last_root_qdisc_read_us[UL]=0 \
 adjust_shaper_rate[DL]=${adjust_dl_shaper_rate} adjust_shaper_rate[UL]=${adjust_ul_shaper_rate} \
 dl_max_wire_packet_size_bits=0 ul_max_wire_packet_size_bits=0
 
@@ -1341,6 +1395,10 @@ fi
 
 get_max_wire_packet_size_bits "${dl_if}" dl_max_wire_packet_size_bits
 get_max_wire_packet_size_bits "${ul_if}" ul_max_wire_packet_size_bits
+
+root_qdisc_reread_interval_us=1000000
+get_root_qdisc "${DL}"
+get_root_qdisc "${UL}"
 
 avg_owd_delta_us[DL]=0 avg_owd_delta_us[UL]=0
 
