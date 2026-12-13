@@ -1442,18 +1442,21 @@ log_msg "INFO" "Started cake-autorate with PID: ${BASHPID} and config: ${config_
 
 while :
 do
-	unset command
 	reflector_response=0
-	read -r -u "${main_fd}" -a command
-	((${#command[@]})) || continue
+	# Split once using the existing IFS and disabled pathname expansion.
+	# Positional parameters retain exact field counts, including empty comma fields.
+	IFS= read -r -u "${main_fd}" pinger_line
+	# shellcheck disable=SC2086
+	set -- ${pinger_line}
+	(($#)) || continue
 
-	case ${command[0]} in
+	case ${1} in
 
 		# Set download and upload achieved rates
 		SARS)
-			if ((${#command[@]} == 3))
+			if (($# == 3))
 			then
-				achieved_rate_kbps[DL]=${command[1]} achieved_rate_kbps[UL]=${command[2]} achieved_rate_updated[DL]=1 achieved_rate_updated[UL]=1
+				achieved_rate_kbps[DL]=${2} achieved_rate_kbps[UL]=${3} achieved_rate_updated[DL]=1 achieved_rate_updated[UL]=1
 				((
 					load_percent[DL]=100*achieved_rate_kbps[DL]/shaper_rate_kbps[DL],
 					load_percent[UL]=100*achieved_rate_kbps[UL]/shaper_rate_kbps[UL]
@@ -1490,33 +1493,33 @@ do
 			case "${pinger_method}" in
 
 				irtt)
-					if ((${#command[@]} == 5))
+					if (($# == 5))
 					then
-						timestamp=${command[0]} reflector=${command[1]} seq=${command[2]} dl_owd_us=${command[3]} ul_owd_us=${command[4]} reflector_response=1
+						timestamp=${1} reflector=${2} seq=${3} dl_owd_us=${4} ul_owd_us=${5} reflector_response=1
 					fi
 					;;
 				tsping)
-					if ((${#command[@]} == 10))
+					if (($# == 10))
 					then
-						timestamp=${command[0]} reflector=${command[1]} seq=${command[2]} dl_owd_ms=${command[8]} ul_owd_ms=${command[9]} reflector_response=1
+						timestamp=${1} reflector=${2} seq=${3} dl_owd_ms=${9} ul_owd_ms=${10} reflector_response=1
 					fi
 					;;
 				fping)
-					if ((${#command[@]} == 12)) && [[ ${command[6]} != *[!0-9.]* ]]
+					if (($# == 12)) && [[ ${7} != *[!0-9.]* ]]
 					then
-						timestamp=${command[0]} reflector=${command[1]} seq=${command[3]} rtt_ms=${command[6]} reflector_response=1
+						timestamp=${1} reflector=${2} seq=${4} rtt_ms=${7} reflector_response=1
 					fi
 					;;
 				fping-ts)
-					if ((${#command[@]} == 17))
+					if (($# == 17))
 					then
-						timestamp=${command[0]} reflector=${command[1]} seq=${command[3]} originate=${command[13]#Originate=}000 received=${command[14]#Receive=}000 transmit=${command[15]#Transmit=}000 finished=${command[16]#Localreceive=}000 reflector_response=1
+						timestamp=${1} reflector=${2} seq=${4} originate=${14#Originate=}000 received=${15#Receive=}000 transmit=${16#Transmit=}000 finished=${17#Localreceive=}000 reflector_response=1
 					fi
 					;;
 				ping)
-					if ((${#command[@]} == 9)) && [[ ${command[7]} == time=* ]]
+					if (($# == 9)) && [[ ${8} == time=* ]]
 					then
-						timestamp=${command[0]} reflector=${command[4]%:} seq=${command[5]} rtt_ms=${command[7]} reflector_response=1
+						timestamp=${1} reflector=${5%:} seq=${6} rtt_ms=${8} reflector_response=1
 					fi
 					;;
 				*)
