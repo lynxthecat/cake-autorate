@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 # Exercise only log_msg(), never start cake-autorate or touch router state.
 # Usage: bash tests/log-timestamp.sh check cake-autorate.sh
-#        time bash tests/log-timestamp.sh bench cake-autorate.sh replay 20000 pipe 20
-# For bench, use unset TZ or export an explicit equivalent timezone beforehand.
 set -fu -o pipefail
 export LC_ALL=C
 IFS=' ,'
-mode=${1:?check or bench}
+mode=${1:?check}
 script=${2:?path to cake-autorate.sh}
 source <(sed -n '/^log_msg()$/,/^}$/p' "$script")
 declare -F log_msg >/dev/null || exit 1
@@ -68,27 +66,5 @@ check)
     [[ $log_datetime_epoch == 1735689601 ]] || fail 'parent cache'
     echo 'PASS: clock boundaries, DST, cache hits/misses, debug, syslog, stdout, file, descriptor and process isolation'
     ;;
-bench)
-    sample_mode=${3:-real} count=${4:-20000} output=${5:-fd} group=${6:-20}
-    case $output in
-        fd) exec {log_fd}>/dev/null ;;
-        pipe) exec {log_fd}> >(cat >/dev/null); reader=$! ;;
-        *) echo 'output must be fd or pipe' >&2; exit 1 ;;
-    esac
-    payload='1765600000.123456; 123456; 12345; 95; 12; 1765600000.012345; 1.1.1.1; 1234; 4000; 4200; 100; 200; 30000; 2500; 2700; 100; 200; 30000; 400; 100; 10000; 15000; 400; 100; 10000; 15000; dl_high; ul_low; 120000; 20000'
-    case $sample_mode in
-        real) for ((i=0;i<count;i++)); do log_msg DATA "$payload"; done ;;
-        replay)
-            unset EPOCHREALTIME
-            epoch=1765600000
-            for ((i=0;i<count;i++)); do
-                if ((i%group==0)); then ((epoch+=1)); fi
-                EPOCHREALTIME=${epoch}.123456
-                log_msg DATA "$payload"
-            done ;;
-        *) echo 'sample mode must be real or replay' >&2; exit 1 ;;
-    esac
-    if [[ $output == pipe ]]; then exec {log_fd}>&-; wait "$reader"; fi
-    ;;
-*) echo 'mode must be check or bench' >&2; exit 1 ;;
+*) echo 'mode must be check' >&2; exit 1 ;;
 esac
