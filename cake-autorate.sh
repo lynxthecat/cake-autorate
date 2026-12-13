@@ -34,6 +34,9 @@ IFS=" ,"
 log_fd=-1
 exec {main_fd}<> <(:)
 
+# Per-process cache for the human-readable log timestamp.
+log_datetime_epoch="" log_datetime=""
+
 # process pids are stored below in the form
 # proc_pids['process_identifier']=${!}
 declare -A proc_pids
@@ -183,7 +186,14 @@ log_msg()
 			;;
 	esac
 
-	printf -v msg '%s; %(%F-%H:%M:%S)T; %s; %s\n' "${type}" -1 "${log_timestamp}" "${msg}"
+	# Reuse the local datetime for all log records within the same epoch second.
+	# Derive it from the same clock sample as the microsecond timestamp.
+	if [[ ${log_timestamp} != "${log_datetime_epoch}".* ]]
+	then
+		printf -v log_datetime '%(%F-%H:%M:%S)T' "${log_timestamp%.*}"
+		log_datetime_epoch=${log_timestamp%.*}
+	fi
+	printf -v msg '%s; %s; %s; %s\n' "${type}" "${log_datetime}" "${log_timestamp}" "${msg}"
 	((print_to_stdout)) && printf '%s' "${msg}"
 
 	# Output to the log file fifo if available (for rotation handling)
