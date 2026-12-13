@@ -7,9 +7,55 @@ more about cake-autorate. This is the history of changes.
 
 <!-- Zep7RkGZ52|NEW ENTRY MARKER, DO NOT REMOVE -->
 
-## [Unreleased]
+## 2026-12-13 - Version 3.6.0
 
-- Introduce support for running on Debian/Ubuntu
+- Reduce CPU use in the main loop through more efficient pinger
+  response parsing, load classification, indexed direction and
+  reflector state, and ring buffer management.
+- Batch simultaneous download and upload shaper rate changes into a
+  single tc invocation.
+- Reduce CPU use in buffered log file writes by collecting log records
+  in batches at the configured buffer timeout. Remove the
+  `log_file_buffer_size_B` setting.
+- Reduce logging overhead by caching formatted timestamps for each
+  epoch second.
+- Prevent the accumulation of completed pinger jobs in Bash's job
+  table, which otherwise increases CPU and memory use over prolonged
+  runs.
+- Make retention of reflector statistics optional
+  (`retain_reflector_stats`), especially useful when using very large
+  reflector lists.
+- Switch irtt to streaming raw mode for more efficient, continuous
+  measurements without periodic session restarts. This requires
+  irtt 0.9.2 or later on the client, removes the
+  `irtt_session_duration_m` setting and obviates the stdbuf dependency.
+  Preserve negative OWDs arising from clock offsets.
+- Improve recovery from pinger failures and stalls, reset the response
+  deadline upon reflector activation, and fix pinger PID tracking and
+  termination.
+- Improve reflector handling: reject duplicate or invalid reflectors,
+  correct the shuffle and IPv6 reflector key handling, and reject
+  malformed or negative RTT samples.
+- Correct load calculations for monitor-only directions by keeping
+  their internal shaper rates at the configured base rates, and
+  validate shaper rate bounds and pinger counts at startup.
+- Improve MQTT data export by averaging samples over the publish
+  interval, publishing at regular intervals (one second by default),
+  correcting CPU usage labels, detecting CPU core counts dynamically,
+  and reporting availability to Home Assistant.
+- Preserve MQTT publisher configuration across upgrades, respect
+  overridden log file paths, warn about missing logs or summary stats,
+  and keep broker credentials off the command line.
+- Introduce support for running on Debian/Ubuntu, including systemd
+  service integration.
+- Improve running instance detection and avoid rotating the log file
+  when a conflicting instance is started. Fix a race in log file export.
+- Harden runtime directory permissions and remote reflector list
+  downloads, including curl/wget support and warnings for non-HTTPS
+  URLs.
+- Improve setup and uninstall robustness, and handle missing instance
+  configurations.
+- Other minor fixes and improvements.
 
 ## 2026-03-04 - Version 3.5.0
 
