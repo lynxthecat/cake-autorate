@@ -155,29 +155,58 @@ get_running_main_pid_for_run_path()
 
 terminate()
 {
-	# Send regular kill to processes and monitor terminations;
-	# return as soon as all of the active processes terminate;
-	# if any processes remain active after timeout (defaults to one second),
-	# then kill with fire using kill -9;
-	# and, finally, call wait on all processes to reap any zombie processes.
+	# Positive PIDs are direct children; negative PIDs are process groups.
+	# Send TERM and poll for termination, then send KILL on timeout.
+	# Consume completed children's statuses to prevent Bash job-table growth.
+	# Never wait for a process group or a child that may still be alive.
 
 	local pids=${1} timeout_ms=${2:-1000}
+	local i process pid kill_status=0
 
 	read -r -a pids <<< "${pids}"
+	[[ "${pids[*]}" ]] || return 1
 
-	kill -TERM -- "${pids[@]}" 2> /dev/null
+	kill -TERM -- "${pids[@]}" 2> /dev/null || :
 
 	for ((i=0; i<timeout_ms; i+=100))
 	do
 		for process in "${!pids[@]}"
 		do
-			kill -0 "${pids[${process}]}" 2> /dev/null || unset "pids[${process}]"
+			pid=${pids[${process}]}
+			if ! kill -0 -- "${pid}" 2> /dev/null
+			then
+				# A failed kill -0 can also mean permission denied.
+				if [[ ${pid} != -* && ! -d /proc/${pid} ]]
+				then
+					wait "${pid}" 2> /dev/null || :
+				fi
+				unset "pids[${process}]"
+			fi
 		done
 		[[ "${pids[*]}" ]] || return
 		sleep_s 0.1
 	done
 
-	kill -KILL -- "${pids[@]}" 2> /dev/null
+	kill -KILL -- "${pids[@]}" 2> /dev/null || kill_status=$?
+
+	# Give direct children at most one extra polling interval to exit after
+	# KILL. An uninterruptible or otherwise surviving child must not block us.
+	for pid in "${pids[@]}"
+	do
+		if [[ ${pid} != -* && -d /proc/${pid} ]]
+		then
+			sleep_s 0.1
+			break
+		fi
+	done
+	for pid in "${pids[@]}"
+	do
+		if [[ ${pid} != -* && ! -d /proc/${pid} ]] && ! kill -0 -- "${pid}" 2> /dev/null
+		then
+			wait "${pid}" 2> /dev/null || :
+		fi
+	done
+	return "${kill_status}"
 }
 
 if (( __set_e == 1 ))
