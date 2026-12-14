@@ -781,13 +781,15 @@ replace_pinger_reflector()
 
 set_shaper_rates()
 {
+	(( shaper_rate_kbps[DL] != last_shaper_rate_kbps[DL] ||
+	   shaper_rate_kbps[UL] != last_shaper_rate_kbps[UL] )) || return
+
 	local direction changed_direction tc_batch_commands=""
-	local rates_changed=0 tc_command_count=0
+	local tc_command_count=0
 
 	for ((direction=DL; direction<=UL; direction++))
 	do
 		(( shaper_rate_kbps[direction] != last_shaper_rate_kbps[direction] )) || continue
-		rates_changed=1
 
 		((output_cake_changes)) && log_msg "SHAPER" "tc qdisc change root dev ${interface[direction]} cake bandwidth ${shaper_rate_kbps[direction]}Kbit"
 
@@ -800,8 +802,6 @@ set_shaper_rates()
 			((output_cake_changes)) && log_msg "DEBUG" "adjust_${direction_name[direction]}_shaper_rate set to 0 in config, so skipping the corresponding tc qdisc change call."
 		fi
 	done
-
-	((rates_changed)) || return
 
 	if ((tc_command_count == 2))
 	then
