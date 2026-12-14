@@ -14,6 +14,8 @@ more about cake-autorate. This is the history of changes.
   reflector state, and ring buffer management.
 - Batch simultaneous download and upload shaper rate changes into a
   single tc invocation.
+- Reduce CPU use when neither shaper rate changes by returning early
+  from the shaper update function and removing redundant bookkeeping.
 - Reduce CPU use in buffered log file writes by collecting log records
   in batches at the configured buffer timeout. Remove the
   `log_file_buffer_size_B` setting.
