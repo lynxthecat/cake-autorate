@@ -11,7 +11,8 @@ more about cake-autorate. This is the history of changes.
 
 - Reduce CPU use in the main loop through more efficient pinger
   response parsing, load classification, indexed direction and
-  reflector state, and ring buffer management.
+  reflector state, and ring buffer management, including simpler
+  rolling-window sum updates.
 - Batch simultaneous download and upload shaper rate changes into a
   single tc invocation.
 - Reduce CPU use when neither shaper rate changes by returning early

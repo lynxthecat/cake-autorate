@@ -1740,21 +1740,17 @@ do
 
 				# Keep track of delays across detection window, detect any bufferbloat and determine load percentages
 				((
-					dl_delays[delays_idx] && (sum_dl_delays--),
-					dl_delays[delays_idx] = dl_owd_delta_us > compensated_owd_delta_delay_thr_us[DL] ? 1 : 0,
-					dl_delays[delays_idx] && (sum_dl_delays++),
-
-					sum_dl_owd_deltas_us -= dl_owd_deltas_us[delays_idx],
+					dl_delay = dl_owd_delta_us > compensated_owd_delta_delay_thr_us[DL],
+					sum_dl_delays += dl_delay - dl_delays[delays_idx],
+					dl_delays[delays_idx] = dl_delay,
+					sum_dl_owd_deltas_us += dl_owd_delta_us - dl_owd_deltas_us[delays_idx],
 					dl_owd_deltas_us[delays_idx] = dl_owd_delta_us,
-					sum_dl_owd_deltas_us += dl_owd_delta_us,
 
-					ul_delays[delays_idx] && (sum_ul_delays--),
-					ul_delays[delays_idx] = ul_owd_delta_us > compensated_owd_delta_delay_thr_us[UL] ? 1 : 0,
-					ul_delays[delays_idx] && (sum_ul_delays++),
-
-					sum_ul_owd_deltas_us -= ul_owd_deltas_us[delays_idx],
+					ul_delay = ul_owd_delta_us > compensated_owd_delta_delay_thr_us[UL],
+					sum_ul_delays += ul_delay - ul_delays[delays_idx],
+					ul_delays[delays_idx] = ul_delay,
+					sum_ul_owd_deltas_us += ul_owd_delta_us - ul_owd_deltas_us[delays_idx],
 					ul_owd_deltas_us[delays_idx] = ul_owd_delta_us,
-					sum_ul_owd_deltas_us += ul_owd_delta_us,
 
 					avg_owd_delta_us[DL] = sum_dl_owd_deltas_us / bufferbloat_detection_window,
 					avg_owd_delta_us[UL] = sum_ul_owd_deltas_us / bufferbloat_detection_window,
