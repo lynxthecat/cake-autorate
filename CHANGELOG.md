@@ -21,7 +21,8 @@ more about cake-autorate. This is the history of changes.
   in batches at the configured buffer timeout. Remove the
   `log_file_buffer_size_B` setting.
 - Reduce logging overhead by caching formatted timestamps for each
-  epoch second.
+  epoch second, formatting log payloads directly at their call sites,
+  and avoiding redundant variable assignments in the log writer.
 - Prevent the accumulation of completed pinger jobs in Bash's job
   table, which otherwise increases CPU and memory use over prolonged
   runs.

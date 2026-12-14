@@ -162,24 +162,24 @@ log_msg()
 {
 	# send logging message to stdout, log file fifo, log file and/or system logger
 
-	local type=${1} msg=${2} instance_id=${instance_id:-"unknown"} log_timestamp=${EPOCHREALTIME}
+	local log_timestamp=${EPOCHREALTIME}
 
-	case ${type} in
+	case ${1} in
 
 		DEBUG)
 			((debug == 0)) && return # skip over DEBUG messages where debug disabled
 			((log_DEBUG_messages_to_syslog && use_logger)) && \
-				logger -t "cake-autorate.${instance_id}" "${type}: ${log_timestamp} ${msg}"
+				logger -t "cake-autorate.${instance_id:-unknown}" "${1}: ${log_timestamp} ${2}"
 			;;
 
 		ERROR)
 			((use_logger)) && \
-				logger -t "cake-autorate.${instance_id}" "${type}: ${log_timestamp} ${msg}"
+				logger -t "cake-autorate.${instance_id:-unknown}" "${1}: ${log_timestamp} ${2}"
 			;;
 
 		SYSLOG)
 			((use_logger)) && \
-				logger -t "cake-autorate.${instance_id}" "INFO: ${log_timestamp} ${msg}"
+				logger -t "cake-autorate.${instance_id:-unknown}" "INFO: ${log_timestamp} ${2}"
 			;;
 
 		*)
@@ -193,17 +193,16 @@ log_msg()
 		printf -v log_datetime '%(%F-%H:%M:%S)T' "${log_timestamp%.*}"
 		log_datetime_epoch=${log_timestamp%.*}
 	fi
-	printf -v msg '%s; %s; %s; %s\n' "${type}" "${log_datetime}" "${log_timestamp}" "${msg}"
-	((print_to_stdout)) && printf '%s' "${msg}"
+	((print_to_stdout)) && printf '%s\n' "${1}; ${log_datetime}; ${log_timestamp}; ${2}"
 
 	# Output to the log file fifo if available (for rotation handling)
 	# else output directly to the log file
 	((log_to_file)) || return
 	if (( log_fd >= 0 ))
 	then
-		printf '%s' "${msg}" >&"${log_fd}"
+		printf '%s\n' "${1}; ${log_datetime}; ${log_timestamp}; ${2}" >&"${log_fd}"
 	else
-		printf '%s' "${msg}" >> "${log_file_path}"
+		printf '%s\n' "${1}; ${log_datetime}; ${log_timestamp}; ${2}" >> "${log_file_path}"
 	fi
 }
 
@@ -1464,8 +1463,7 @@ do
 
 				if ((output_load_stats))
 				then
-					printf -v load_stats '%s; %s; %s; %s; %s' "${EPOCHREALTIME}" "${achieved_rate_kbps[DL]}" "${achieved_rate_kbps[UL]}" "${shaper_rate_kbps[DL]}" "${shaper_rate_kbps[UL]}"
-					log_msg "LOAD" "${load_stats}"
+					log_msg "LOAD" "${EPOCHREALTIME}; ${achieved_rate_kbps[DL]}; ${achieved_rate_kbps[UL]}; ${shaper_rate_kbps[DL]}; ${shaper_rate_kbps[UL]}"
 				fi
 
 				if (( load_percent[DL] > high_load_thr_percent ))
@@ -1890,14 +1888,12 @@ do
 
 				if (( output_processing_stats ))
 				then
-					printf -v processing_stats '%s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s' "${EPOCHREALTIME}" "${achieved_rate_kbps[DL]}" "${achieved_rate_kbps[UL]}" "${load_percent[DL]}" "${load_percent[UL]}" "${timestamp}" "${reflector}" "${seq}" "${dl_owd_baselines_us[pinger]}" "${dl_owd_us}" "${dl_owd_delta_ewmas_us[pinger]}" "${dl_owd_delta_us}" "${compensated_owd_delta_delay_thr_us[DL]}" "${ul_owd_baselines_us[pinger]}" "${ul_owd_us}" "${ul_owd_delta_ewmas_us[pinger]}" "${ul_owd_delta_us}" "${compensated_owd_delta_delay_thr_us[UL]}" "${sum_dl_delays}" "${avg_owd_delta_us[DL]}" "${compensated_avg_owd_delta_max_adjust_up_thr_us[DL]}" "${compensated_avg_owd_delta_max_adjust_down_thr_us[DL]}" "${sum_ul_delays}" "${avg_owd_delta_us[UL]}" "${compensated_avg_owd_delta_max_adjust_up_thr_us[UL]}" "${compensated_avg_owd_delta_max_adjust_down_thr_us[UL]}" "${load_condition[DL]}" "${load_condition[UL]}" "${shaper_rate_kbps[DL]}" "${shaper_rate_kbps[UL]}"
-					log_msg "DATA" "${processing_stats}"
+					log_msg "DATA" "${EPOCHREALTIME}; ${achieved_rate_kbps[DL]}; ${achieved_rate_kbps[UL]}; ${load_percent[DL]}; ${load_percent[UL]}; ${timestamp}; ${reflector}; ${seq}; ${dl_owd_baselines_us[pinger]}; ${dl_owd_us}; ${dl_owd_delta_ewmas_us[pinger]}; ${dl_owd_delta_us}; ${compensated_owd_delta_delay_thr_us[DL]}; ${ul_owd_baselines_us[pinger]}; ${ul_owd_us}; ${ul_owd_delta_ewmas_us[pinger]}; ${ul_owd_delta_us}; ${compensated_owd_delta_delay_thr_us[UL]}; ${sum_dl_delays}; ${avg_owd_delta_us[DL]}; ${compensated_avg_owd_delta_max_adjust_up_thr_us[DL]}; ${compensated_avg_owd_delta_max_adjust_down_thr_us[DL]}; ${sum_ul_delays}; ${avg_owd_delta_us[UL]}; ${compensated_avg_owd_delta_max_adjust_up_thr_us[UL]}; ${compensated_avg_owd_delta_max_adjust_down_thr_us[UL]}; ${load_condition[DL]}; ${load_condition[UL]}; ${shaper_rate_kbps[DL]}; ${shaper_rate_kbps[UL]}"
 				fi
 
 				if (( output_summary_stats ))
 				then
-					printf -v summary_stats '%s; %s; %s; %s; %s; %s; %s; %s; %s; %s' "${achieved_rate_kbps[DL]}" "${achieved_rate_kbps[UL]}" "${sum_dl_delays}" "${sum_ul_delays}" "${avg_owd_delta_us[DL]}" "${avg_owd_delta_us[UL]}" "${load_condition[DL]}" "${load_condition[UL]}" "${shaper_rate_kbps[DL]}" "${shaper_rate_kbps[UL]}"
-					log_msg "SUMMARY" "${summary_stats}"
+					log_msg "SUMMARY" "${achieved_rate_kbps[DL]}; ${achieved_rate_kbps[UL]}; ${sum_dl_delays}; ${sum_ul_delays}; ${avg_owd_delta_us[DL]}; ${avg_owd_delta_us[UL]}; ${load_condition[DL]}; ${load_condition[UL]}; ${shaper_rate_kbps[DL]}; ${shaper_rate_kbps[UL]}"
 				fi
 
 				# If base rate is sustained, increment sustained base rate timer (and break out of processing loop if enough time passes)
@@ -2003,8 +1999,7 @@ do
 
 						if ((output_reflector_stats))
 						then
-							printf -v reflector_stats '%s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s; %s' "${EPOCHREALTIME}" "${reflectors[pinger]}" "${min_sum_owd_baselines_us}" "${sum_owd_baselines_us[pinger]}" "${sum_owd_baselines_delta_us}" "${reflector_sum_owd_baselines_delta_thr_us}" "${min_dl_owd_delta_ewma_us}" "${dl_owd_delta_ewmas_us[pinger]}" "${dl_owd_delta_ewma_delta_us}" "${reflector_owd_delta_ewma_delta_thr_us}" "${min_ul_owd_delta_ewma_us}" "${ul_owd_delta_ewmas_us[pinger]}" "${ul_owd_delta_ewma_delta_us}" "${reflector_owd_delta_ewma_delta_thr_us}"
-							log_msg "REFLECTOR" "${reflector_stats}"
+							log_msg "REFLECTOR" "${EPOCHREALTIME}; ${reflectors[pinger]}; ${min_sum_owd_baselines_us}; ${sum_owd_baselines_us[pinger]}; ${sum_owd_baselines_delta_us}; ${reflector_sum_owd_baselines_delta_thr_us}; ${min_dl_owd_delta_ewma_us}; ${dl_owd_delta_ewmas_us[pinger]}; ${dl_owd_delta_ewma_delta_us}; ${reflector_owd_delta_ewma_delta_thr_us}; ${min_ul_owd_delta_ewma_us}; ${ul_owd_delta_ewmas_us[pinger]}; ${ul_owd_delta_ewma_delta_us}; ${reflector_owd_delta_ewma_delta_thr_us}"
 						fi
 
 						if (( sum_owd_baselines_delta_us > reflector_sum_owd_baselines_delta_thr_us ))
