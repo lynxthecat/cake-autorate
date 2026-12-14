@@ -23,6 +23,14 @@ no reliable means to adjust the bandwidth on the fly.
 on an [OpenWrt router](https://openwrt.org), an
 [Asus Merlin router](https://www.asuswrt-merlin.net/), or an OS from the Debian family.
 
+Despite the inherent performance constraints of Bash, cake-autorate has
+been extensively optimized to minimize CPU and memory consumption, with
+particular emphasis on maintaining low resource usage over extended
+periods of continuous operation. In a 120-second measurement with logging
+enabled on a Linksys RT3200 running OpenWrt, the cake-autorate service on
+the development branch consumed approximately 4% of the router's total
+dual-core CPU capacity.
+
 ### Status
 
 This is the **development** (`master`) branch. New work on
