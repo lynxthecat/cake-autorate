@@ -15,8 +15,11 @@ more about cake-autorate. This is the history of changes.
   rolling-window sum updates.
 - Batch simultaneous download and upload shaper rate changes into a
   single tc invocation.
-- Reduce CPU use when neither shaper rate changes by returning early
-  from the shaper update function and removing redundant bookkeeping.
+- Add automatic support for existing `cake_mq` roots alongside ordinary
+  `cake`, using handle-free bandwidth changes that refuse a mismatched
+  qdisc kind and rate-limited recovery after failed adjustments.
+- Reduce CPU use when neither shaper rate changes and no recovery is
+  pending by returning early from the shaper update function.
 - Reduce CPU use in buffered log file writes by collecting log records
   in batches at the configured buffer timeout. Remove the
   `log_file_buffer_size_B` setting.

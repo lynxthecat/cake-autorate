@@ -778,37 +778,122 @@ replace_pinger_reflector()
 
 # END OF GENERIC PINGER START AND STOP FUNCTIONS
 
+# Cache the CAKE kind, not its handle: with no handle, tc qdisc link
+# changes a matching root but refuses a different kind or a missing root.
+# Unlike tc qdisc change, it cannot create/graft a replacement in this case.
+get_root_qdisc_kind()
+{
+	local direction=${1} root_qdisc
+
+	if root_qdisc=$(tc qdisc show root dev "${interface[direction]}" 2> /dev/null) &&
+		[[ ${root_qdisc} =~ ^qdisc[[:space:]]+(cake|cake_mq)[[:space:]]+[[:xdigit:]]+:[[:space:]]+root([[:space:]]|$) ]]
+	then
+		root_qdisc_kind[direction]=${BASH_REMATCH[1]}
+		return 0
+	fi
+
+	root_qdisc_kind[direction]=""
+	return 1
+}
+
+# A nonzero failure timestamp means recovery is pending, independently of
+# whether the requested rate has changed. Warn once per failure episode.
+defer_shaper_rate_change()
+{
+	local direction=${1}
+
+	if ((t_last_shaper_failure_us[direction] == 0))
+	then
+		log_msg "ERROR" "Unable to apply the ${direction_name[direction]} shaper rate on ${interface[direction]}; retrying once per second while active."
+	fi
+	t_last_shaper_failure_us[direction]=${EPOCHREALTIME/.}
+}
+
+change_shaper_rate()
+{
+	local direction=${1}
+
+	if tc qdisc link root dev "${interface[direction]}" "${root_qdisc_kind[direction]}" bandwidth "${shaper_rate_kbps[direction]}Kbit" 2> /dev/null
+	then
+		if ((t_last_shaper_failure_us[direction]))
+		then
+			t_last_shaper_failure_us[direction]=0
+			log_msg "INFO" "Recovered ${direction_name[direction]} shaper rate adjustment on ${interface[direction]}."
+		fi
+		return 0
+	fi
+	defer_shaper_rate_change "${direction}"
+	return 1
+}
+
 set_shaper_rates()
 {
 	(( shaper_rate_kbps[DL] != last_shaper_rate_kbps[DL] ||
-	   shaper_rate_kbps[UL] != last_shaper_rate_kbps[UL] )) || return
+	   shaper_rate_kbps[UL] != last_shaper_rate_kbps[UL] ||
+	   t_last_shaper_failure_us[DL] || t_last_shaper_failure_us[UL] )) || return
 
-	local direction changed_direction tc_batch_commands=""
-	local tc_command_count=0
+	local direction changed_direction t_now_us tc_batch_commands=""
+	local rates_changed=0 tc_command_count=0
 
 	for ((direction=DL; direction<=UL; direction++))
 	do
-		(( shaper_rate_kbps[direction] != last_shaper_rate_kbps[direction] )) || continue
-
-		((output_cake_changes)) && log_msg "SHAPER" "tc qdisc change root dev ${interface[direction]} cake bandwidth ${shaper_rate_kbps[direction]}Kbit"
-
-		if ((adjust_shaper_rate[direction]))
+		# Track the last requested rate, as on master, for delay compensation.
+		# Pending recovery is tracked separately and survives unchanged rates.
+		if ((shaper_rate_kbps[direction] != last_shaper_rate_kbps[direction]))
 		then
-			changed_direction=${direction}
-			((++tc_command_count))
-			printf -v tc_batch_commands '%sqdisc change root dev %s cake bandwidth %s\n' "${tc_batch_commands}" "${interface[direction]}" "${shaper_rate_kbps[direction]}Kbit"
-		else
-			((output_cake_changes)) && log_msg "DEBUG" "adjust_${direction_name[direction]}_shaper_rate set to 0 in config, so skipping the corresponding tc qdisc change call."
+			last_shaper_rate_kbps[direction]=${shaper_rate_kbps[direction]}
+			rates_changed=1
+		elif ((t_last_shaper_failure_us[direction] == 0))
+		then
+			continue
 		fi
+
+		if ((!adjust_shaper_rate[direction]))
+		then
+			((output_cake_changes)) && log_msg "DEBUG" "adjust_${direction_name[direction]}_shaper_rate set to 0 in config, so skipping the corresponding tc qdisc link call."
+			continue
+		fi
+
+		if ((t_last_shaper_failure_us[direction]))
+		then
+			t_now_us=${EPOCHREALTIME/.}
+			# Also retry if the wall clock has moved backwards.
+			((t_now_us < t_last_shaper_failure_us[direction] || t_now_us - t_last_shaper_failure_us[direction] >= shaper_rate_retry_interval_us)) || continue
+			if ! get_root_qdisc_kind "${direction}"
+			then
+				defer_shaper_rate_change "${direction}"
+				continue
+			fi
+		fi
+
+		((output_cake_changes)) && log_msg "SHAPER" "tc qdisc link root dev ${interface[direction]} ${root_qdisc_kind[direction]} bandwidth ${shaper_rate_kbps[direction]}Kbit"
+
+		# Keep recovery out of the batch so a failing direction cannot cause
+		# redundant changes or delay retries in the healthy direction.
+		if ((t_last_shaper_failure_us[direction]))
+		then
+			change_shaper_rate "${direction}"
+			continue
+		fi
+
+		changed_direction=${direction}
+		((++tc_command_count))
+		printf -v tc_batch_commands '%sqdisc link root dev %s %s bandwidth %s\n' "${tc_batch_commands}" "${interface[direction]}" "${root_qdisc_kind[direction]}" "${shaper_rate_kbps[direction]}Kbit"
 	done
 
 	if ((tc_command_count == 2))
 	then
-		tc -force -batch - 2> /dev/null <<< "${tc_batch_commands}"
+		if ! tc -force -batch - 2> /dev/null <<< "${tc_batch_commands}"
+		then
+			change_shaper_rate "${DL}"
+			change_shaper_rate "${UL}"
+		fi
 	elif ((tc_command_count == 1))
 	then
-		tc qdisc change root dev "${interface[changed_direction]}" cake bandwidth "${shaper_rate_kbps[changed_direction]}Kbit" 2> /dev/null
+		change_shaper_rate "${changed_direction}"
 	fi
+
+	((rates_changed)) || return
 
 	# Compensate for delays imposed by active traffic shaper
 	# This will serve to increase the delay thr at rates below around 12Mbit/s
@@ -825,10 +910,7 @@ set_shaper_rates()
 		compensated_avg_owd_delta_max_adjust_down_thr_us[DL]=dl_avg_owd_delta_max_adjust_down_thr_us + dl_compensation_us,
 		compensated_avg_owd_delta_max_adjust_down_thr_us[UL]=ul_avg_owd_delta_max_adjust_down_thr_us + ul_compensation_us,
 
-		max_wire_packet_rtt_us=(1000*dl_max_wire_packet_size_bits)/shaper_rate_kbps[DL] + (1000*ul_max_wire_packet_size_bits)/shaper_rate_kbps[UL],
-
-		last_shaper_rate_kbps[DL]=shaper_rate_kbps[DL],
-		last_shaper_rate_kbps[UL]=shaper_rate_kbps[UL]
+		max_wire_packet_rtt_us=(1000*dl_max_wire_packet_size_bits)/shaper_rate_kbps[DL] + (1000*ul_max_wire_packet_size_bits)/shaper_rate_kbps[UL]
 	))
 }
 
@@ -1308,6 +1390,8 @@ base_shaper_rate_kbps \
 min_shaper_rate_kbps \
 max_shaper_rate_kbps \
 interface \
+root_qdisc_kind \
+t_last_shaper_failure_us \
 adjust_shaper_rate \
 avg_owd_delta_us \
 compensated_owd_delta_delay_thr_us \
@@ -1334,6 +1418,8 @@ achieved_rate_kbps[DL]=0 achieved_rate_kbps[UL]=0 \
 achieved_rate_updated[DL]=0 achieved_rate_updated[UL]=0 \
 last_shaper_rate_kbps[DL]=0 last_shaper_rate_kbps[UL]=0 \
 interface[DL]=${dl_if} interface[UL]=${ul_if} \
+root_qdisc_kind[DL]="" root_qdisc_kind[UL]="" \
+t_last_shaper_failure_us[DL]=0 t_last_shaper_failure_us[UL]=0 \
 adjust_shaper_rate[DL]=${adjust_dl_shaper_rate} adjust_shaper_rate[UL]=${adjust_ul_shaper_rate} \
 dl_max_wire_packet_size_bits=0 ul_max_wire_packet_size_bits=0
 
@@ -1350,6 +1436,15 @@ fi
 
 get_max_wire_packet_size_bits "${dl_if}" dl_max_wire_packet_size_bits
 get_max_wire_packet_size_bits "${ul_if}" ul_max_wire_packet_size_bits
+
+shaper_rate_retry_interval_us=1000000
+for direction in "${DL}" "${UL}"
+do
+	if ((adjust_shaper_rate[direction]))
+	then
+		get_root_qdisc_kind "${direction}" || defer_shaper_rate_change "${direction}"
+	fi
+done
 
 avg_owd_delta_us[DL]=0 avg_owd_delta_us[UL]=0
 
