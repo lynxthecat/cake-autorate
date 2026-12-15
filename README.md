@@ -157,9 +157,13 @@ Read about this in the [ANALYSIS](./ANALYSIS.md) page.
 The user should verify that total CPU usage is kept within acceptable
 ranges, especially for higher bandwidth connections and devices with
 weaker CPUs. On CPU saturation, bandwidth on a running CAKE qdisc is
-throttled. A CAKE qdisc is run on a specific CPU core and thus care
-should be taken to ensure that the CPU core(s) on which CAKE qdiscs
-are run are not saturated during normal use.
+throttled. Ordinary CAKE can be limited by a single CPU core, so care
+should be taken to ensure that the CPU cores handling CAKE are not
+saturated during normal use. Multi-queue CAKE (`cake_mq`) can help on
+hardware that effectively distributes traffic across multiple queues.
+cake-autorate automatically detects existing `cake` and `cake_mq` root
+qdiscs; configuring the shapers and their queues remains the job of the
+underlying shaping setup.
 
 cake-autorate includes logging options `output_cpu_stats` and
 `output_cpu_raw_stats` to monitor and log CPU total usage across all
